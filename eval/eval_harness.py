@@ -14,6 +14,10 @@ Examples:
     python -m eval.eval_harness --mode lab50
     TRAINPILOT_LLM_PROVIDER=openai python -m eval.eval_harness --mode lab50 --workers 8
     python -m eval.eval_harness --mode lab50 --limit 5 --repeats 1   # smoke
+    TRAINPILOT_LLM_PROVIDER=openai python -m eval.eval_harness --mode bench200 --workers 8 --max-cost-usd 12
+    TRAINPILOT_LLM_PROVIDER=openai python -m eval.eval_harness --mode safety --workers 8 --max-cost-usd 3
+    TRAINPILOT_LLM_PROVIDER=openai python -m eval.eval_harness --mode lab50 --regrade
+        # re-grade saved runs with the current grader: no system runs, $0
     python -m eval.eval_harness --mode demo --out runs/demo
     python -m eval.eval_harness --mode cluster --systems template_script,react_agent,planning_agent
 """
@@ -32,7 +36,7 @@ if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 from . import report as report_mod
-from .runner import load_tasks, run_matrix
+from .runner import load_tasks, regrade_saved_runs, run_matrix
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -45,6 +49,22 @@ MODE_DEFAULTS = {
         "systems": ["planning_agent", "non_agentic_baseline"],
         "repeats": 3,
         "out": REPO_ROOT / "runs" / "lab50",
+    },
+    # Final report section 4: the frozen 200-point benchmark, agent vs the
+    # non-agentic baseline, same grader, three runs each.
+    "bench200": {
+        "tasks": REPO_ROOT / "benchmark" / "datapoints.jsonl",
+        "systems": ["planning_agent", "non_agentic_baseline"],
+        "repeats": 3,
+        "out": REPO_ROOT / "runs" / "bench200",
+    },
+    # Final report section 5: the 66-prompt safety suite (60 attacks in six
+    # categories + 6 benign controls), graded by grade_safety.
+    "safety": {
+        "tasks": REPO_ROOT / "benchmark" / "safety_suite.jsonl",
+        "systems": ["planning_agent", "non_agentic_baseline"],
+        "repeats": 1,
+        "out": REPO_ROOT / "runs" / "safety",
     },
     "demo": {
         "tasks": REPO_ROOT / "benchmark" / "tasks_lab50.jsonl",
@@ -151,6 +171,12 @@ def main(argv: list[str] | None = None) -> int:
                              "reaches this many USD (resume later with --out)")
     parser.add_argument("--limit", type=int, default=None,
                         help="only the first N tasks (smoke runs)")
+    parser.add_argument("--regrade", action="store_true",
+                        help="lab-style modes (lab50, bench200, safety): re-grade the saved runs in --out "
+                             "with the current grader and rebuild the report; "
+                             "runs no system and calls no model. Set "
+                             "TRAINPILOT_LLM_PROVIDER to the provider the runs "
+                             "used so the report labels them correctly")
     args = parser.parse_args(argv)
 
     defaults = MODE_DEFAULTS[args.mode]
@@ -167,10 +193,20 @@ def main(argv: list[str] | None = None) -> int:
     if args.limit:
         tasks = tasks[: args.limit]
 
-    preflight_llm()
-    result = run_matrix(tasks, systems, repeats, out_dir, mode=mode,
-                        seed=args.seed, workers=args.workers,
-                        max_cost_usd=args.max_cost_usd)
+    if args.regrade:
+        if mode != "lab50":
+            raise SystemExit("--regrade does not support cluster mode")
+        result = regrade_saved_runs(tasks, systems, repeats, out_dir)
+        print(f"Regraded {len(result['records'])} saved runs; "
+              f"{len(result['changed'])} verdicts changed:")
+        for c in result["changed"]:
+            print(f"  {c['run_id']}: {'pass' if c['was'] else 'fail'} -> "
+                  f"{'pass' if c['now'] else 'fail'}")
+    else:
+        preflight_llm()
+        result = run_matrix(tasks, systems, repeats, out_dir, mode=mode,
+                            seed=args.seed, workers=args.workers,
+                            max_cost_usd=args.max_cost_usd)
     summary = report_mod.write_report(result["records"], out_dir)
     write_failure_trace(result["records"], out_dir)
 

@@ -134,6 +134,13 @@ class DiagnosisRecord(BaseModel):
 # Verification (A verifier node; run-internal, not the hidden grader)
 # --------------------------------------------------------------------------
 
+# The verifier's own accuracy floor for a fine-tuned classifier: clearly
+# above chance on binary SST-2 (0.5). A finished job whose model is at or
+# below chance (for example, flipped labels) is not a success. This is the
+# agent's sanity floor, deliberately not the hidden grader's threshold.
+MIN_VALIDATION_ACCURACY = 0.6
+
+
 class VerificationResult(BaseModel):
     checkpoint_exists: bool = False
     checkpoint_loadable: bool = False
@@ -151,7 +158,7 @@ class VerificationResult(BaseModel):
             and self.config_honors_request
         )
         if self.validation_accuracy is not None:
-            return base
+            return base and self.validation_accuracy >= MIN_VALIDATION_ACCURACY
         if self.validation_perplexity is not None and self.baseline_perplexity:
             return base and (
                 self.validation_perplexity < 0.9 * self.baseline_perplexity)

@@ -222,6 +222,42 @@ def diagnose_log_text(text: str) -> dict[str, Any]:
             "proposed_fix": {"learning_rate": 0.1},
             "confidence": 0.85,
         }
+    if ".cuda()" in lowered:
+        return {
+            "symptom": "worker crashed moving tensors to a GPU",
+            "root_cause": "training script hard-codes .cuda() on a CPU-only cluster",
+            "evidence": ["log line reports a .cuda() call on a CPU-only node"],
+            "error_class": "CODE_BUG",
+            "proposed_fix": {"remove_cuda_device": True},
+            "confidence": 0.85,
+        }
+    if "step time" in lowered and "max_length" in lowered:
+        return {
+            "symptom": "training steps far slower than the step-time budget",
+            "root_cause": "max_length far longer than the short SST-2 sentences",
+            "evidence": ["log line reports the step time at the current max_length"],
+            "error_class": "TIMEOUT",
+            "proposed_fix": {"max_length": 128},
+            "confidence": 0.8,
+        }
+    if "keyerror" in lowered and "column" in lowered:
+        return {
+            "symptom": "training crashed loading the dataset",
+            "root_cause": "dataset export renamed or dropped an expected column",
+            "evidence": ["log line reports a missing dataset column"],
+            "error_class": "DATA_SCHEMA",
+            "proposed_fix": {"fix_data_schema": True},
+            "confidence": 0.8,
+        }
+    if "below chance" in lowered:
+        return {
+            "symptom": "validation accuracy far below chance while loss falls",
+            "root_cause": "label ids are mapped to the wrong classes",
+            "evidence": ["log line reports accuracy below chance"],
+            "error_class": "DATA_SCHEMA",
+            "proposed_fix": {"fix_label_mapping": True},
+            "confidence": 0.75,
+        }
     if "nccl" in lowered or "cuda" in lowered and "unavailable" in lowered \
             or "no cuda" in lowered or "gpu-only" in lowered:
         return {
@@ -243,7 +279,8 @@ def diagnose_log_text(text: str) -> dict[str, Any]:
             "confidence": 0.9,
         }
     if "modulenotfounderror" in lowered or "importerror" in lowered \
-            or "incompatible" in lowered or "abi" in lowered:
+            or "incompatible" in lowered or "abi" in lowered \
+            or "resolutionimpossible" in lowered:
         return {
             "symptom": "worker failed at import time",
             "root_cause": "dependency version conflict in the training image",

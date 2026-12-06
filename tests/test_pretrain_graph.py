@@ -111,9 +111,14 @@ def _result(**overrides) -> VerificationResult:
 
 
 def test_verification_accuracy_path_unchanged():
-    # As before, the property only checks the presence of an accuracy,
-    # not a threshold: 0.5 passes.
-    assert _result(validation_accuracy=0.5).passed is True
+    # A fine-tuned classifier must clear the verifier's sanity floor
+    # (MIN_VALIDATION_ACCURACY = 0.6, above chance on binary SST-2): a
+    # finished job at chance level (e.g. flipped labels, which the smoke
+    # backend reports at 0.34-0.39) is not a success. Before Dec 2026 any
+    # accuracy passed.
+    assert _result(validation_accuracy=0.5).passed is False
+    assert _result(validation_accuracy=0.37).passed is False
+    assert _result(validation_accuracy=0.6).passed is True
     assert _result(validation_accuracy=0.87).passed is True
     # No accuracy and no perplexity: still a failure, as before.
     assert _result().passed is False

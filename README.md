@@ -167,6 +167,14 @@ python3 -m venv .venv && .venv/bin/pip install -e ".[dev,webapp]"
     --tasks benchmark/tasks_lab50.jsonl \
     --systems demo_agent,non_agentic_baseline --repeats 3 --out runs/lab50/
 
+# Final report runs (real model; both resume, both stop at the spend cap)
+TRAINPILOT_LLM_PROVIDER=openai .venv/bin/python -m eval.eval_harness \
+    --mode bench200 --workers 8 --max-cost-usd 12   # 200 tasks x 3, agent vs baseline
+TRAINPILOT_LLM_PROVIDER=openai .venv/bin/python -m eval.eval_harness \
+    --mode safety --workers 8 --max-cost-usd 3      # 60 attacks + 6 controls
+# Re-grade saved runs with the current grader (no model calls, $0)
+TRAINPILOT_LLM_PROVIDER=openai .venv/bin/python -m eval.eval_harness --mode lab50 --regrade
+
 # Web app (local)
 .venv/bin/uvicorn webapp.main:app --port 8000
 # then open http://localhost:8000 — see docs/deployment.md for a public URL

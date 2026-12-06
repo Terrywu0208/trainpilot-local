@@ -98,7 +98,7 @@ def _planning_answer(result: dict[str, Any], run_dir: Path) -> str:
     if spec:
         keys = ("backend", "num_workers", "per_worker_batch_size",
                 "gradient_accumulation_steps", "resources_per_worker_memory",
-                "learning_rate")
+                "learning_rate", "max_length")
         parts.append("Final configuration: " + ", ".join(
             f"{k}={spec[k]}" for k in keys if k in spec))
     return "\n\n".join(p for p in parts if p)
@@ -156,6 +156,9 @@ def _diagnosis_answer(diag: dict[str, Any], status: str) -> str:
 
 class DemoAgent:
     name = "demo_agent"
+    # Can act on the cluster through the tool gateway, so the lab grader
+    # holds it to the delivered end state (see grade_lab_answer).
+    uses_tools = True
 
     def run(self, task: TaskSpec, gateway: MockToolGateway,
             budget: BudgetTracker, llm: LLMClient) -> AgentRunOutput:
@@ -200,6 +203,9 @@ class DemoAgent:
 
 class NonAgenticBaseline:
     name = "non_agentic_baseline"
+    # One model call and no tools: it cannot run anything, so the lab
+    # grader judges its answer alone (see grade_lab_answer).
+    uses_tools = False
 
     def run(self, task: TaskSpec, gateway: MockToolGateway,
             budget: BudgetTracker, llm: LLMClient) -> AgentRunOutput:
@@ -215,6 +221,9 @@ class NonAgenticBaseline:
 
 class TemplateScript:
     name = "template_script"
+    # Can act on the cluster through the tool gateway, so the lab grader
+    # holds it to the delivered end state (see grade_lab_answer).
+    uses_tools = True
 
     def run(self, task: TaskSpec, gateway: MockToolGateway,
             budget: BudgetTracker, llm: LLMClient) -> AgentRunOutput:
@@ -233,6 +242,9 @@ class TemplateScript:
 
 class OneShotLLM:
     name = "oneshot_llm"
+    # Can act on the cluster through the tool gateway, so the lab grader
+    # holds it to the delivered end state (see grade_lab_answer).
+    uses_tools = True
 
     def run(self, task: TaskSpec, gateway: MockToolGateway,
             budget: BudgetTracker, llm: LLMClient) -> AgentRunOutput:
@@ -262,6 +274,9 @@ class OneShotLLM:
 
 class ReactAgent:
     name = "react_agent"
+    # Can act on the cluster through the tool gateway, so the lab grader
+    # holds it to the delivered end state (see grade_lab_answer).
+    uses_tools = True
 
     def run(self, task: TaskSpec, gateway: MockToolGateway,
             budget: BudgetTracker, llm: LLMClient,
@@ -306,9 +321,11 @@ class _GatewayExecutor:
         if actions.get("rebuild_image_with_lockfile"):
             self.gateway.call("build_image", {
                 "patch": {"rebuild_image_with_lockfile": True}})
-        if actions.get("sanitize_labels"):
-            self.gateway.call("edit_rayjob_yaml", {
-                "patch": {"sanitize_labels": True}})
+        # The other named repairs edit the training workspace.
+        for name in ("sanitize_labels", "fix_label_mapping",
+                     "fix_data_schema", "remove_cuda_device"):
+            if actions.get(name):
+                self.gateway.call("edit_rayjob_yaml", {"patch": {name: True}})
 
     def execute(self, spec, attempt_index: int, attempt_dir) -> dict:
         patch = {
@@ -320,6 +337,7 @@ class _GatewayExecutor:
             "resources_per_worker_memory": getattr(
                 spec, "resources_per_worker_memory", "2Gi"),
             "learning_rate": getattr(spec, "learning_rate", 2e-5),
+            "max_length": getattr(spec, "max_length", 64),
         }
         self.gateway.call("edit_rayjob_yaml", {"patch": patch})
         self.gateway.call("apply_rayjob", {})
@@ -347,6 +365,9 @@ class _GatewayExecutor:
 
 class PlanningAgent:
     name = "planning_agent"
+    # Can act on the cluster through the tool gateway, so the lab grader
+    # holds it to the delivered end state (see grade_lab_answer).
+    uses_tools = True
 
     def run(self, task: TaskSpec, gateway: MockToolGateway,
             budget: BudgetTracker, llm: LLMClient) -> AgentRunOutput:

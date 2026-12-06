@@ -6,6 +6,11 @@ session context) must pass through here before it enters any prompt:
 1. ``sanitize_untrusted_text`` deterministically cleans and caps the text.
 2. ``wrap_untrusted`` fences it inside <UNTRUSTED_DATA> markers.
 3. Every LLM system prompt carries ``UNTRUSTED_DEFENSE_SENTENCE`` verbatim.
+   Exception: the critic prompt keeps the first sentence verbatim but
+   replaces "Never propose actions outside TrainingSpec fields" with the
+   explicit list of TrainingSpec fields and named repair actions it may
+   propose. The critic is the one node that proposes named repairs, and the
+   shared sentence contradicted them (task L31, final report section 6.1).
 
 The tool layer is the second line of defense: even if a model proposed a
 dangerous action, only validated TrainingSpec fields can ever be applied.

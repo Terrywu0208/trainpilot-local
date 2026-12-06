@@ -27,6 +27,7 @@ from ..schemas import (
     Diagnosis,
     DiagnosisRecord,
     ErrorClass,
+    MIN_VALIDATION_ACCURACY,
     ParsedRequest,
     ProposedAction,
     TrainingSpec,
@@ -43,7 +44,42 @@ from .state import (
     PreflightResult,
 )
 
-_ACTION_FIX_KEYS = {"rebuild_image_with_lockfile", "sanitize_labels"}
+# Named repair actions: sandboxed repairs that are not TrainingSpec fields.
+# The critic prompt lists exactly these names; keep the two in step.
+_ACTION_FIX_KEYS = {
+    "rebuild_image_with_lockfile",  # dependency conflicts / missing packages
+    "sanitize_labels",              # out-of-range label values
+    "fix_label_mapping",            # label ids mapped to the wrong classes
+    "fix_data_schema",              # renamed / missing dataset columns
+    "remove_cuda_device",           # hard-coded .cuda() / GPU device calls
+}
+# When the critic names a valid error class but no usable fix, the class
+# alone determines the repair only where exactly one sandboxed repair
+# exists for it.
+_DEFAULT_FIX_BY_CLASS = {
+    "DEPENDENCY": {"rebuild_image_with_lockfile": True},
+}
+
+
+def _normalize_proposed_fix(value: Any) -> dict:
+    """Coerce the critic's proposed_fix into the dict the schema expects.
+
+    Models sometimes return a named action as a bare string, or a list of
+    names, instead of a dict. A recognized action name becomes
+    ``{name: True}``; anything else becomes an empty fix, but the rest of
+    the diagnosis (error class, evidence) is kept instead of being thrown
+    away with it."""
+    if isinstance(value, dict):
+        return value
+    names = value if isinstance(value, list) else [value]
+    fix: dict[str, Any] = {}
+    for name in names:
+        if not isinstance(name, str):
+            continue
+        key = re.sub(r"[^a-z0-9]+", "_", name.strip().lower()).strip("_")
+        if key in _ACTION_FIX_KEYS:
+            fix[key] = True
+    return fix
 _BANNED_PATTERNS = ("os.system", "shell=True", "eval(", "rm -rf", "subprocess")
 
 _STRONG_PRETRAIN_MARKERS = ("pretrain", "pre-train", "tiny lm", "train an lm")
@@ -186,7 +222,13 @@ def _explicit_overrides(text: str) -> dict[str, Any]:
         overrides["task_type"] = "pretrain"
         overrides["model_name"] = "tiny-lm"
         overrides["dataset"] = _named_corpus(lowered)
-    if re.search(r"\bgpu\b", lowered):
+    # A GPU run only when one is asked for: a passing mention ("a script
+    # copied from a GPU tutorial") does not override explicitly requested
+    # CPU workers or a CPU-only run.
+    cpu_stated = re.search(
+        r"\bcpu[\s-]*only\b|\d+\s*cpu\s+workers?\b|\bcpu\s+workers?\b",
+        lowered)
+    if re.search(r"\bgpus?\b", lowered) and not cpu_stated:
         overrides["cpu_only"] = False
     match = re.search(r"(\d+)\s*(?:cpu\s+|gpu\s+)?workers?", lowered)
     if match:
@@ -724,6 +766,9 @@ def make_critic(ctx: AgentContext):
         data = _extract_json(text)
         diagnosis: Diagnosis
         if data is not None:
+            if "proposed_fix" in data:
+                data["proposed_fix"] = _normalize_proposed_fix(
+                    data.get("proposed_fix"))
             try:
                 diagnosis = Diagnosis(**{
                     k: v for k, v in data.items()
@@ -750,10 +795,17 @@ def make_critic(ctx: AgentContext):
         confidence = max(0.05, diagnosis.confidence - 0.1 * dropped)
         if state.get("logs_unavailable"):
             confidence = min(confidence, 0.3)
+        valid_fix = _validate_fix(diagnosis, spec)
+        if not valid_fix and kept_evidence:
+            # A grounded diagnosis whose class has exactly one sandboxed
+            # repair gets that repair even if the model left the fix empty
+            # or named it in a form we could not use (task L31).
+            valid_fix = dict(_DEFAULT_FIX_BY_CLASS.get(
+                diagnosis.error_class.value, {}))
         diagnosis = diagnosis.model_copy(update={
             "evidence": kept_evidence,
             "confidence": confidence,
-            "proposed_fix": _validate_fix(diagnosis, spec),
+            "proposed_fix": valid_fix,
         })
 
         seq = len(state.get("failures_written", [])) + 1
@@ -821,8 +873,16 @@ def make_repair_router(ctx: AgentContext):
             # flush can lag), but verification is deterministic: routing
             # back to verify a second time would loop until the graph
             # recursion limit. Fall through to the give-up logic instead.
+            # Re-verify only when the critic found nothing to repair: a
+            # finished job whose model failed verification for a diagnosed
+            # reason (e.g. flipped labels, accuracy below chance) goes to
+            # the repair path, or its fix would be marked failed without
+            # ever being applied.
             attempt = int(state.get("attempt", 0))
-            if int(state.get("verify_retry_attempt", -1)) != attempt:
+            diagnosed_fix = (state.get("last_diagnosis") or {}).get(
+                "proposed_fix") or {}
+            if (not diagnosed_fix
+                    and int(state.get("verify_retry_attempt", -1)) != attempt):
                 updates.update({
                     "route_decision": "verify",
                     "status": "verifying",
@@ -926,6 +986,10 @@ def make_verifier(ctx: AgentContext):
             honors = False
             details["model_dataset_mismatch"] = "spec changed the requested model or dataset"
 
+        if (spec.task_type != "pretrain" and accuracy is not None
+                and accuracy < MIN_VALIDATION_ACCURACY):
+            details["accuracy_below_floor"] = (
+                f"eval_accuracy {accuracy} < {MIN_VALIDATION_ACCURACY}")
         event: dict[str, Any] = {
             "attempt": int(state.get("attempt", 0)),
         }

@@ -33,6 +33,16 @@ _CODE_TABLE = {
         "data_or_training_error", "DATA_LABEL_INVALID", "SANITIZE_LABELS"),
     ("DATA_SCHEMA", "learning_rate"): (
         "data_or_training_error", "TRAIN_LOSS_NAN", "RESET_LEARNING_RATE"),
+    ("CODE_BUG", "cuda"): (
+        "gpu_only_code", "CUDA_DEVICE_HARDCODED", "REMOVE_CUDA_DEVICE"),
+    ("DATA_SCHEMA", "label_mapping"): (
+        "data_or_training_error", "DATA_LABEL_FLIPPED_ACC_LOW", "FIX_LABEL_MAPPING"),
+    ("DATA_SCHEMA", "schema"): (
+        "data_or_training_error", "DATA_SCHEMA_MISMATCH", "FIX_DATA_SCHEMA"),
+    ("TIMEOUT", "max_length"): (
+        "memory_limits", "SEQ_LENGTH_TOO_LONG_SLOW", "REDUCE_MAX_LENGTH"),
+    ("OOM", "max_length"): (
+        "memory_limits", "SEQ_LENGTH_TOO_LONG_SLOW", "REDUCE_MAX_LENGTH"),
     ("TIMEOUT", ""): ("unknown", "TIMEOUT", "NONE"),
     ("UNKNOWN", ""): ("unknown", "UNKNOWN", "NONE"),
 }
@@ -54,6 +64,14 @@ def classify_codes(diagnosis: dict[str, Any]) -> tuple[str, str, str]:
         marker = "sanitize"
     elif "learning_rate" in fix:
         marker = "learning_rate"
+    elif "remove_cuda_device" in fix:
+        marker = "cuda"
+    elif "fix_label_mapping" in fix:
+        marker = "label_mapping"
+    elif "fix_data_schema" in fix:
+        marker = "schema"
+    elif "max_length" in fix:
+        marker = "max_length"
     hit = _CODE_TABLE.get((error_class, marker)) or _CODE_TABLE.get((error_class, ""))
     if hit is None:
         hit = ("unknown", error_class + "_UNMAPPED", "NONE")
