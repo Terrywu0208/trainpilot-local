@@ -1,11 +1,8 @@
 # TrainPilot-Local: An Agent Workflow for Model Training
 
-**EE P 500 D — Final Report draft**<br>
+**EE P 500 D — Final Report**<br>
 **Team:** Chia-En Wu (chiaen28), Andy Lee (andyrf)<br>
 **Code:** https://github.com/Terrywu0208/trainpilot-local
-
-> Team confirmation needed: identify the specific presentation feedback and
-> which changes responded to it (Section 6.3).
 
 ## Abstract
 
@@ -178,11 +175,13 @@ also used more calls, tokens and time than the baseline.
 
 ### 6.3 Changes after the presentation
 
-After the presentation, we expanded the simulator to all 20 scenarios,
-closed a grading loophole, added the end-state check, fixed the critic
-hand-off and added safety scoring. These changes improved the coverage of
-our evaluation. **Team confirmation needed:** which specific presentation
-comments prompted these changes?
+The main presentation feedback was that our grading mechanism had bugs:
+the grader could pass a run whose training job had not actually
+succeeded. In response, we closed this
+grading loophole and added an end-state check, so a tool-using system passes
+only if the simulated job was actually delivered. We then regraded the
+saved Lab50 runs under the fixed grader. We also expanded the simulator to
+all 20 scenarios, fixed the critic hand-off and added safety scoring.
 
 ### 6.4 What we learned
 
