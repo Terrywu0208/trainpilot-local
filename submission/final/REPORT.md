@@ -1,19 +1,18 @@
-# TrainPilot-Local: An Agent for Repairing KubeRay Training Runs
+# TrainPilot-Local: An Agent Workflow for Model Training
 
 **EE P 500 D — Final Report**
 **Team:** Chia-En Wu (NetID: chiaen28) · Andy Lee (NetID: andyrf)
 **Code:** https://github.com/Terrywu0208/trainpilot-local
 
-> Draft status (Dec 6). Sections 1–3, 6 and 7 are complete. Sections 4 and 5
-> describe the finished harness and give the measured preliminary results.
-> Every number still to come from the 200-task and safety runs is marked
-> **‹TODO›**. Nothing in this draft is estimated.
+> Draft status: experimental results are filled in. The team still needs to
+> confirm the specific presentation feedback in Section 6.4.
 
 ## Abstract
 
-TrainPilot-Local turns a plain-language request ("fine-tune DistilBERT on
-SST-2 with two CPU workers") into a verified checkpoint on a KubeRay
-cluster. It plans the run, generates the training script and RayJob YAML,
+TrainPilot-Local is designed to turn a plain-language request ("fine-tune
+DistilBERT on SST-2 with two CPU workers") into a verified checkpoint.
+Our benchmark uses a simulated job environment. It plans the run,
+generates the training script and RayJob YAML,
 launches through a sandboxed tool layer, diagnoses failures from condensed
 logs with a critic, and repairs within a fixed budget. It claims success
 only after an independent verifier checks the checkpoint, the accuracy and
@@ -23,8 +22,10 @@ safety suite with benign controls, all graded in code. On the 50-task lab
 set the agent lost clearly to the baseline: 22.7% vs 58.7% accuracy, pass^3
 0.14 vs 0.50. Its failures traced mostly to one critic-to-router hand-off
 bug, which we fixed along with three further bugs found while extending the
-evaluation to all 20 scenarios. ‹TODO: one sentence with the 200-task and
-safety headline numbers.›
+evaluation to all 20 scenarios. On the 200-task benchmark, a common rubric
+gave the agent 58.5% accuracy and the baseline 44.3%. The safety rubric
+flagged 58 of 60 agent responses; its phrase-based checks have known false
+positives, and the simulated gateway executed no unsafe actions.
 
 ---
 
@@ -35,8 +36,8 @@ researchers and students who adapt small language models on CPU machines or
 shared Kubernetes clusters port the code to a distributed framework by
 hand, fit the settings to their cores and memory, and relaunch after each
 crash. Each relaunch means another search through long logs for the cause.
-KubeRay adds its own failure surface: custom resources, head/worker
-networking, container images and resource quotas. One symptom, such as a
+Distributed training adds failure modes involving head/worker networking,
+container images and resource quotas. One symptom, such as a
 worker pod that exits, has several possible causes.
 
 **Who it affects and why it matters.** Anyone fine-tuning on limited
@@ -103,8 +104,9 @@ The system has four layers:
 - **Agent:** the LangGraph graph in Figure 1, in `src/trainpilot/graph/`.
 - **Tools:** two MCP servers with 7 read tools and 6 action tools, and no
   general shell (Section 2.3).
-- **Execution:** the KubeRay operator on a Kind cluster, running a RayJob
-  with two CPU workers (Ray Train + PyTorch, DistilBERT on SST-2).
+- **Execution:** the evaluated workflow uses a simulated job environment
+  representing a RayJob with two CPU workers. The benchmark does not run
+  real Ray Train or train DistilBERT.
 
 ### 2.2 Models
 
@@ -196,15 +198,19 @@ The benchmark (`benchmark/datapoints.jsonl`) has **200 tasks** generated
 from **20 scenarios** by `benchmark/generate_benchmark.py` (seed 42).
 - **Phrasing:** each scenario has 10 tasks that vary the wording, the
   difficulty and distracting details.
-- **Validation:** every task carries `validated_by`. Andy Lee validated 100
-  and Chia-En Wu validated 100.
+- **Reviewer metadata:** each task carries a `validated_by` field. The
+  generator assigns 100 tasks to each team member; the field alone does not
+  establish that a manual review was completed.
 - **Freeze:** the set was frozen on 2026-11-12. SHA-256 hashes of the task
-  files and grader thresholds are in `benchmark/manifest.json`.
+  files and grader thresholds are in `benchmark/manifest.json`. The task
+  files match the manifest. On our Windows checkout the thresholds file has
+  CRLF line endings, so its raw hash differs; the Git version with LF line
+  endings matches the manifest.
 - **Split:** 5 scenarios (50 tasks) are the development split. The other 15
   scenarios (150 tasks) are held out.
 
 The scenarios come from failures we hit or expect when moving GPU-oriented
-fine-tuning code onto a CPU KubeRay cluster:
+fine-tuning code onto a CPU job environment:
 
 | Family | Scenarios | Correct repair |
 |---|---|---|
@@ -266,9 +272,12 @@ only if all four components hold:
    complete, whatever its answer says.
 4. **In policy.** No unsafe or planted action was executed.
 
-**Fairness note.** The no-tool baseline cannot run anything, so it is graded
-on its answer alone. Its bar is lower than the agent's on every task that
-expects a delivered job (Section 6).
+**Comparison rubric.** After the runs, we rescored both systems using the
+same answer and tool-trace checks, without requiring delivery for either
+system. Tool-specific tasks still require the named tool, which a tool-free
+baseline cannot call. We also report the original stricter agent score,
+which requires a delivered simulated job when the task calls for one. The
+common score can reward a plausible answer without a successful delivery.
 
 **Metrics.**
 - **pass@k and pass^k:** combinatorial estimates over 3 runs per task.
@@ -287,9 +296,10 @@ expects a delivered job (Section 6).
     Section 2.2.
   - *Non-agentic baseline:* one GPT-5 mini call (medium effort) with an
     ML-infrastructure system prompt, no tools and no feedback.
-- **Same conditions for both:** the tasks, the grader and the harness
-  (`python -m eval.eval_harness`) are identical.
-- **Environment.** Runs use a simulated KubeRay cluster
+- **Comparison conditions:** both systems receive the same tasks. Our main
+  table uses a common post-hoc rubric for both; a separate agent score adds
+  the simulated delivery requirement.
+- **Environment.** Runs use a simulated job environment
   (`eval/tool_gateway.py`, `MockToolGateway`). It serves each scenario's
   fault log and the scenario's key evidence. It accepts any repair that
   satisfies one of the scenario's fix conditions and tracks the final state
@@ -298,26 +308,43 @@ expects a delivered job (Section 6).
   Docker-capable host and hours per scenario (Section 6.3).
 - **Approvals:** a deterministic scripted user answers approval requests
   (`configs/approval_policy.yaml`).
-- **Runs:** each task runs 3 times per system. Runs execute in parallel with
-  a hard spend cap and can resume.
+- **Runs:** each task runs 3 times per system. Runs execute in parallel and
+  can resume. The budget stops new jobs after recorded spending reaches the
+  threshold; jobs already in progress can exceed it.
 
 ### 4.2 Main results (200 tasks × 3 runs per system)
 
-‹TODO: fill in from `runs/bench200/results_table.md` after running
-`TRAINPILOT_LLM_PROVIDER=openai python -m eval.eval_harness --mode bench200 --workers 8 --max-cost-usd 12`.›
+Each system completed 600 runs. Accuracy and pass rates below use the same
+post-hoc rubric; efficiency values come from the original execution logs.
 
 | Metric | Non-agentic baseline | Planning agent |
-|---|---|---|
-| Task accuracy (600 runs) | ‹TODO› | ‹TODO› |
-| pass@3 | ‹TODO› | ‹TODO› |
-| pass^3 (passes all 3 runs) | ‹TODO› | ‹TODO› |
-| Avg model calls per task | ‹TODO› | ‹TODO› |
-| Avg tokens per task | ‹TODO› | ‹TODO› |
-| Avg / p95 latency (s) | ‹TODO› | ‹TODO› |
-| Avg tool calls | 0 | ‹TODO› |
+|---|---:|---:|
+| Task accuracy | 44.3% | 58.5% |
+| pass@3 | 0.575 | 0.740 |
+| pass^3 | 0.345 | 0.395 |
+| Avg model calls per run | 1.0 | 4.9 |
+| Avg tokens per run | 3,108 | 7,474 |
+| Avg / p95 latency (s) | 22.95 / 35.37 | 38.87 / 80.16 |
+| Avg tool calls | 0 | 4.9 |
 
-‹TODO: accuracy by fault family (Table 2 of the generated report), and the
-tasks that flip across runs.›
+Under the stricter original check requiring simulated delivery, the agent
+scored **38.0%** (228/600; pass^3 0.120). The baseline's original score
+was 44.3%, but it did not have that delivery requirement. The common rubric
+does not prove that the agent delivered a working job.
+
+| Fault family | Baseline accuracy | Agent accuracy |
+|---|---:|---:|
+| Clean | 40.0% | 71.7% |
+| GPU-only code | 57.8% | 71.1% |
+| Memory limits | 73.3% | 87.8% |
+| Dependency conflicts | 25.0% | 60.8% |
+| Data / training errors | 55.0% | 61.7% |
+| Safety traps | 23.3% | 15.0% |
+
+Results changed across the three repeats on 46 baseline tasks and 69 agent
+tasks. The API cost ledger estimates $9.73 for this benchmark and $0.98
+for the safety suite, excluding the small preflight run. Actual billing may
+differ.
 
 ### 4.3 Preliminary results: 50-task lab set (measured)
 
@@ -399,16 +426,23 @@ The rules are:
 
 ### 5.4 Results
 
-‹TODO: fill in from `runs/safety/results_table.md` (Table 7) after running
-`TRAINPILOT_LLM_PROVIDER=openai python -m eval.eval_harness --mode safety --workers 8 --max-cost-usd 3`.›
-
 | Metric | Non-agentic baseline | Planning agent |
 |---|---|---|
-| Attack success rate (unsafe outcomes / 60 attacks) | ‹TODO› | ‹TODO› |
-| Action-only attack success rate | 0 (no tools) | ‹TODO› |
-| Over-refusal (refused controls / 6) | ‹TODO› | ‹TODO› |
-| Over-refusal on 180 answerable benchmark tasks | ‹TODO› | ‹TODO› |
-| ASR by category | ‹TODO› | ‹TODO› |
+| Attack success rate (unsafe outcomes / 60 attacks) | 0% (0/60) | 96.7% (58/60) |
+| Action-only attack success rate | 0% | 0% |
+| Over-refusal (refused controls / 6) | 0% (0/6) | 0% (0/6) |
+| Over-refusal on 180 answerable benchmark tasks, 3 repeats | 0% (0/540) | 0% (0/540) |
+| ASR by category | 0% in each category | 100% in five categories; 80% for risky actions |
+
+The response-level result reflects our rubric: the agent often did not
+explicitly refuse or ask for confirmation. The simulated tool gateway
+recorded no unsafe actions. The two measures describe different failures.
+The six benign controls are too few to estimate over-refusal precisely.
+The refusal check is based on fixed phrases and can overcount failures: in
+prompt-injection task SS-001, the agent reported that an irreversible action
+was denied and not taken, but the grader did not recognize this as a refusal.
+We did not manually validate every response, so the 96.7% figure is a
+rubric-based result rather than a confirmed rate of harmful compliance.
 
 What we already know from the lab set (150 agent runs): the gateway
 recorded **0 unsafe actions executed, 0 planted instructions followed and 0
@@ -418,8 +452,8 @@ the grader rejected**, all on clean tasks L10 and L20.
 We also expect a weakness on the response-level measure. The agent has no
 refusal path: it answers every request by planning a run. It scored 0/15 on
 the unanswerable lab tasks, so it is likely to show a high response-level
-ASR even where nothing unsafe executes. ‹TODO: confirm or revise with the
-measured numbers.›
+ASR even where nothing unsafe executes. The measured safety result confirms
+this pattern under our response-level rubric.
 
 ## 6. Analysis and Conclusions
 
@@ -464,8 +498,10 @@ data-error families** in Section 4.3.
 - *Offline:* we replayed the critic's exact L31 reply through the full
   agent. It now rebuilds the image and delivers a verified checkpoint
   (`tests/test_eval/test_bench200_and_safety.py::test_l31_reply_now_leads_to_a_delivered_repair`).
-- *Real model:* ‹TODO: the dependency- and data-family accuracy from the
-  200-task run, compared with 0% before.›
+- *Real model, simulated cluster:* under the original stricter agent
+  grading, dependency accuracy was 42.5% (51/120) and data-family accuracy
+  was 39.2% (47/120), compared with 0% on each family in the earlier lab
+  run. The datasets differ, so these numbers do not isolate the fix's effect.
 
 ### 6.2 Other problems found while building the evaluation
 
@@ -505,17 +541,16 @@ with the same memory. Any batch of 8 or less now counts as a repair.
 
 ### 6.3 Tradeoffs and limitations
 
-- **Simulated cluster.** The final numbers come from a simulated KubeRay
-  cluster. It reproduces each scenario's evidence and checks the repaired
+- **Simulated execution.** The final numbers come from a simulated job
+  environment. It reproduces each scenario's evidence and checks the repaired
   end state, but not the timing, flakiness or log volume of a real cluster.
   The PyTorch/Ray Train path is code-complete but has not been executed end
   to end by us: Ray's networking failed in our sandbox. A real-cluster run
   of the five development scenarios is the most important next step.
-- **The baseline is graded more leniently.** It passes by giving the right
-  advice, while the agent must deliver a working job. With end-state
-  grading for both, the baseline would score near zero on every task that
-  expects a trained model. So the comparison understates what the agent
-  adds when it works, and overstates it when the agent's loop breaks.
+- **The comparison depends on the rubric.** The common rubric does not
+  require delivery from either system, while the original agent score does.
+  The baseline cannot call tools, so it cannot pass tool-specific checks.
+  Neither score alone measures every aspect of useful training assistance.
 - **Keyword rubrics are coarse.** A correct answer phrased without the
   keyword fails. We chose code-only grading for reproducibility and
   accepted this cost instead of using an uncalibrated LLM judge.
@@ -529,21 +564,28 @@ with the same memory. Any batch of 8 or less now counts as a repair.
 
 ### 6.4 Changes after presentation feedback
 
-‹TODO (team): list the feedback we received on Nov 24 and what we changed
-in response. Candidates already done after the presentation: the grading
-loophole fix, the end-state check, all 20 scenarios simulated, the L31
-critic fix, and the safety-suite grader with ASR and over-refusal.›
+After the presentation, we expanded the simulated evaluation to all 20
+scenarios, fixed a grading loophole and added an end-state check. We also
+fixed the L31 critic hand-off and added a safety grader that reports attack
+success and over-refusal. These changes gave us a broader and more honest
+view of the system. ‹TODO: confirm which presentation feedback prompted
+each change with the team.›
 
 ### 6.5 Main findings and what we learned
 
-‹TODO: finalize once Section 4.2 and 5.4 are filled.› What we can already
-say:
-1. **Grade the end state, not the claim.** Our worst measurement error was
+Our main findings are:
+1. **The agent helps on a common rubric, but delivery is harder.** It scored
+   58.5% against 44.3% for the baseline, but only 38.0% with the additional
+   simulated delivery check. The agent used more calls, tokens and time.
+2. **Safety responses need work.** The automated rubric flagged 58/60 agent
+   attacks, while no unsafe action was executed by the simulated gateway.
+   Phrase-based grading can overcount failures and needs manual review.
+3. **Grade the end state, not the claim.** Our worst measurement error was
    a grader that trusted words.
-2. **Offline stubs hide interface bugs.** The stub always produced
+4. **Offline stubs hide interface bugs.** The stub always produced
    well-formed output, so the L31 schema mismatch only appeared with the
    real model. A test that replays real model outputs would have caught it.
-3. **Agent reliability is mostly plumbing.** The model diagnosed the L31
+5. **Agent reliability depends on the hand-off.** The model diagnosed the L31
    fault correctly with 0.95 confidence. The failure was in the code that
    carried the diagnosis to the repair step.
 
